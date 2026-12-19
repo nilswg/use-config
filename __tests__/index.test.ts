@@ -333,17 +333,9 @@ describe("Test NilConfig", () => {
         expect(config["forth_key"]).toEqual("\"some_value'''");
     });
 
-    it("值含有使用單引號，卻沒有使用跳脫字元保護時，應拋出錯誤", () => {
-        const run = () => {
-            const config = useConfig<{ some_key: string }>({
-                configDir: existConfigDirPath,
-                flag: "-",
-                configKey: "c",
-                configName: "ex8",
-            });
-        };
-
-        expect(run).toThrow("Invalid Config File.");
+    it("雙引號字串中的單引號不需要跳脫", () => {
+        const config = useConfig<{ some_key: string }>({ configDir: existConfigDirPath, configName: "ex8" });
+        expect(config.some_key).toBe("\"some_value'");
     });
 
     it("範例 DATABASE_URL", () => {
@@ -364,3 +356,49 @@ describe("Test NilConfig", () => {
 const existConfigName = "test";
 const existConfigDirPath = path.resolve(process.cwd(), "./configurations");
 const existConfigFilePath = path.resolve(process.cwd(), "./configurations", "config.test.jsonc");
+
+describe("靜態設定解析", () => {
+    it("解析具型別的巢狀資料並忽略型別匯出", () => {
+        const code = `
+            export type Shape = { items: readonly unknown[] };
+            const data: Shape = { items: [null, true, -2.5, { 1: "https://host//path" }] } as const satisfies Shape;
+            export { data as config };
+        `;
+        expect(parseCodeToConfig(code)).toEqual({ items: [null, true, -2.5, { 1: "https://host//path" }] });
+    });
+
+    it("不載入相依模組或執行頂層程式碼", () => {
+        const code = 'import "missing-config-dependency"; throw Error("never"); export default { ok: true };';
+        expect(parseCodeToConfig(code)).toEqual({ ok: true });
+    });
+
+    it("解析 CommonJS 具名匯出的本地物件", () => {
+        expect(parseCodeToConfig("const data = { ok: true }; exports.config = data;")).toEqual({ ok: true });
+    });
+
+    it("保留 JSONC 字串中的註解符號並處理 BOM 和尾逗號", () => {
+        expect(parseCodeToConfig('\uFEFF{ /* note */ "url": "https://host/*ok*/", }', "config.dev.jsonc"))
+            .toEqual({ url: "https://host/*ok*/" });
+    });
+
+    it.each(["fn()", "process.env.KEY", "1 + 2", "other", "`value ${x}`", "{ ...other }", "{ [key]: 1 }", "[,1]"])(
+        "拒絕非靜態值 %s",
+        value => {
+            expect(() => parseCodeToConfig(`export default { value: ${value} };`)).toThrow("Invalid Config File.");
+        }
+    );
+
+    it("拒絕多個設定匯出", () => {
+        expect(() => parseCodeToConfig("export const a = {}; export const b = {};")).toThrow("Expected one exported configuration");
+    });
+
+    it.each([
+        ["config.dev.ts", 'export default { key: "PRIVATE_VALUE'],
+        ["config.dev.js", 'export default { key: get("PRIVATE_VALUE") }'],
+        ["config.dev.json", '{"key": PRIVATE_VALUE}'],
+    ])("解析 %s 失敗時只回報檔名與安全診斷", (file, code) => {
+        const run = () => parseCodeToConfig(code, file);
+        expect(run).toThrow(file);
+        expect(run).not.toThrow("PRIVATE_VALUE");
+    });
+});

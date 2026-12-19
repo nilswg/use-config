@@ -13,6 +13,8 @@ pnpm run dev
 
 ## ⚔️ 測試
 
+0.2.0 跨框架設定與 TypeScript 7 升級分析 · [繁體中文](docs/typescript-7.md) · [English](docs/typescript-7.en.md)
+
 ```bash
 pnpm run test
 ```
@@ -33,102 +35,47 @@ pnpm run publish
 
 ## 使用範例
 
-在你當前的專案目錄下，創建一個專門用來放置 config 的目錄。如 ./configurations
+`useConfig` 從目前工作目錄下的 `./configurations` 同步讀取設定。可用 `configDir` 指定其他目錄。
 
-```bash
-./YOUR_PROJECT
-   v configurations (在你的專案下創建)
-     - config.dev.jsonc
-     - config.prod.jsonc
-   v src
-     - ...
-   - package.json
+```ts
+import { useConfig, ProcessVariable, type UseConfigOptions } from "@nilswg/use-config";
+
+const options: UseConfigOptions = { defaultConfigName: "dev" };
+const config = useConfig<{ port: number }>(options);
+const requested = ProcessVariable().get("c");
 ```
 
-請使用 `--config` 來傳入環境變數，如下
+設定名稱依序取自 `configName`、命令列參數、`defaultConfigName`。三者都沒有提供時會拋出錯誤。預設參數為 `$c=名稱`，在 shell 中請用單引號避免變數展開。
+
+```sh
+node ./test.js '$c=prod'
+```
+
+要使用 `node ./test.js --config prod`，請改用以下選項。
 
 ```js
-
-node ./test.js --config dev
-                    //  ^ config variable: dev
-
+const config = useConfig({ flag: "--", configKey: "config", delimiter: " " });
 ```
 
-使用 useConfig 會根據 `--config` 的設置取出對應的 config.{env}.jsonc
+## 設定檔格式
 
-```js
+依序尋找 `config.<名稱>` 加上 `.json`、`.jsonc`、`.ts`、`.js`、`.mjs`、`.cjs`，讀取第一個符合的檔案。JSON 和 JSONC 允許註解與尾逗號。
 
-const config = useConfig({ configDir: "./configurations" });
-//    ^ config.dev.json
+例如 `configurations/config.prod.ts` 可以寫成
 
+```ts
+type Config = { port: number; hosts: string[] };
+const config = { port: 8080, hosts: ["api.example.com"] } satisfies Config;
+export default config;
 ```
 
-## config 的類型
+JS／TS 檔請匯出一個設定物件。支援 ESM 的 `export default`、`export const config = …`、`export { config }`，以及 CommonJS 的 `module.exports = …`、`module.exports.config = …`、`exports.config = …`。可直接匯出物件或指向同檔宣告的物件。
 
-目前可以支援 json、jsonc、ts 的 config 文件類型，例如:
+## 0.2.0 靜態解析限制
 
-```bash
+執行時使用 Babel 解析 JS／TS，無須安裝 TypeScript。支援 TypeScript 7。型別註記、型別斷言與 `satisfies` 不會觸發型別檢查，`useConfig<T>()` 也不會在執行時驗證資料結構。
 
-config.dev.json
-config.stage.jsonc
-config.prod.ts
-```
-
-但是 config 的名稱不可以重複，例如:
-
-```bash
-# 💀 下方重複定義的名稱為 dev 的 config
-
-config.dev.json
-config.dev.jsonc
-```
-
-## configKey
-
-有些情況 `--config` 可能已經被使用。這時你可以設置 `flag` `configKey` `delimiter` 來避免衝突，例如:
-
-```js
-
-// ✅ node ./test.js $c=dev
-const config = useConfig({ flag: '$', configKey: "c", delimiter: "=" });
-
-```
-
-
-## configName
-
-當然，你也可直接指定 `configName`，而不是從環境變數中獲取。
-
-```js
-
-const config = useConfig({ configName: "dev" });
-
-```
-
-
-## 推薦的使用方式
-
-當你需要在不同情況下，也能對應上一個預設的 config 文件，你可以設置 `defaultConfigName`。
-
-```js
-
-const config = useConfig({ defaultConfigName: "dev" });
-
-```
-
-如此一來，預設情況下，沒有從環境中獲取時，他也會將 config.dev.json 作為預選配置。例如:
-
-```json
-//@file: ./package.json
-
-{
-  "scripts" : {
-    "dev": "astro dev",
-    "build:local": "astro build",
-    "build:staging" : "astro build -- -c staging",
-    "build:production" : "astro build -- -c production",
-    //                                ^ 使用 -- 隔開
-  }
-}
-
-```
+- 可使用字串、數字、布林值、`null`、陣列和巢狀物件。雙引號字串可直接包含單引號。
+- 只讀取靜態初始值。解析器不載入匯入的模組、不執行設定檔，也不套用後續賦值。
+- 物件內的變數引用、簡寫屬性、展開、計算鍵、模板字串、函式呼叫、運算式與 `process.env` 都不支援。請在呼叫端處理動態值。
+- 語法錯誤或不支援的設定值會拋出錯誤。解析診斷只提供檔名、簡短原因與可取得的位置，避免顯示設定內容。

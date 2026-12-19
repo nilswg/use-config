@@ -7,7 +7,7 @@ const isProd = args.some((arg, i) => arg === "--env.NODE_ENV" && args[i + 1] ===
 
 export default defineConfig({
     clean: true,
-    dts: true,
+    dts: false,
     entry: ["./src/index.ts"],
     format: ["cjs", "esm"], //
     minify: false,
@@ -31,8 +31,6 @@ export default defineConfig({
                     scripts: undefined,
                     devDependencies: undefined,
                     type: undefined,
-                    dependencies: undefined,
-                    peerDependencies: pkg.dependencies,
                 },
                 null,
                 2

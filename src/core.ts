@@ -1,7 +1,8 @@
 import fs from "fs";
 import path from "path";
-import { strip } from "@luxass/strip-json-comments";
-import ts from "typescript";
+import { parseCodeToConfig } from "./parse";
+
+export { parseCodeToConfig };
 
 /**
  * 使用 config
@@ -141,29 +142,12 @@ const $pair = (argStr: string, flag: string, delimiter: string) => {
     );
 };
 
-/**
- * 取得 config 檔案
- *
- * 透過 process.env 取得環境變數，再組出對應的 config 名稱
- *
- * @example
- * ```js
- *
- * const config = getConfig(process.env);
- *
- * // 對應的 config 檔案為:
- * //
- * // v ./my-configs
- * //   - config.{env}.json
- * ```
- * @param env 環境變數
- * @param options 設定
- *
- */
 export const getConfig = <TConfig>(configFilePath: string) => {
     const configFile = fs.readFileSync(configFilePath, "utf-8");
-    return parseCodeToConfig(configFile) as TConfig;
+    return parseCodeToConfig(configFile, path.basename(configFilePath)) as TConfig;
 };
+
+const extensions = [".json", ".jsonc", ".ts", ".js", ".mjs", ".cjs"];
 
 /**
  * 取得 config 檔案路徑
@@ -172,7 +156,7 @@ export const getConfig = <TConfig>(configFilePath: string) => {
  * @returns
  */
 export const getConfigFilePath = (configDir: string, configName: string) => {
-    for (const ext of [".json", ".jsonc", ".ts", ".js", ".mjs", ".cjs"]) {
+    for (const ext of extensions) {
         const res = path.resolve(process.cwd(), configDir, `config.${configName}`) + ext;
         if (fs.existsSync(res)) return res;
     }
@@ -184,7 +168,7 @@ export const getConfigFilePath = (configDir: string, configName: string) => {
             logError("  Please check error message below:\n"),
             logError("    " + "config variable: ") + logWarn(configName) + "\n",
             logError("    " + "folder path: ") + logWarn(path.resolve(process.cwd(), configDir)) + "\n",
-            logError("    " + "allowed extension: ") + logWarn(".json") + logError(" or ") + logWarn(".jsonc") + "\n",
+            logError("    " + "allowed extension: ") + logWarn(extensions.join(", ")) + "\n",
             "  \n\n",
         ].join("\n")
     );
@@ -212,84 +196,9 @@ export type Options = {
     configName?: string;
 
     /**
-     * 當無設置 configName 且 process.env 亦無法找到正確的名稱時，使用此最為預設值的 configName
+     * 未指定 configName 且命令列未提供設定名稱時使用。
      */
     defaultConfigName?: string;
-};
-
-/**
- * 請完成一個函式，讓無論是 commonjs、esm、ts 皆能正確讀取該 config 檔案
- *
- * @example
- * ```
- * module.exports.Config = {
- *     delimiter: "--",
- *     flag: "-",
- * };
- * ```
- *
- * ```
- * export const Config = {
- *    delimiter: "--",
- *    flag: "-",
- * }
- * ```
- */
-export const parseCodeToConfig = (code: string) => {
-    let res = code;
-    try {
-        const result = ts.transpileModule(code, {
-            compilerOptions: {
-                module: ts.ModuleKind.ESNext,
-                target: ts.ScriptTarget.ESNext,
-            },
-        });
-        // 檢查是否為 module 例如: .ts, .js, .mjs, .cjs
-        for (const keyword of ["module.exports", "export "]) {
-            if (result.outputText.includes(keyword)) {
-                // 取得物件字串，他是取 '= {' 或 'default = {' 到 '}' 之間的字串
-                res = result.outputText.match(/[default|=]\s+?({[\s\S]+?})/)?.[1] || "";
-
-                // 必須在去除 // 的註解之前，先使用跳脫字元，來保護 http 的雙斜線
-                res = res.replace(/\b([a-zA-Z][a-zA-Z0-9+\-.]*):\/\//g, "$1:\\/\\/");
-
-                // 去除註解
-                res = strip(res, { trailingCommas: true, whitespace: true });
-
-                // 移除所有換行
-                res = res.split("\n").map(x=>x.trim()).join("");
-
-                // 幫物件字串的 key 加上雙引號
-                res = res.replace(/([a-zA-Z0-9_\-\.\/\@]+)(:)[\'|\"|\s+]/g, '"$1"$2');
-
-                // 將單引號轉換為雙引號 (會將有用跳脫字元保護的單引號轉換成特殊代號)
-                res = res
-                    .replace(/\\\'/g, "@@SINGLE_QUOTE@@")
-                    .replace(/\'/g, '"')
-                    .replace(/@@SINGLE_QUOTE@@/g, "'");
-
-                // 去除 res 中 Bad escaped character
-                res = res.replace(/\\\'/g, "'");
-
-                res = JSON.parse(res);
-                return res;
-            }
-        }
-        // 一般的 json, jsonc 檔案
-        return JSON.parse(strip(code));
-    } catch (error) {
-        // 轉換過程中發生錯誤，代表該 config 檔案不符合規範
-        throw new Error(
-            [
-                logError("[nil-config] Invalid Config File.\n"),
-                logError("  Please check error message below:\n"),
-                error instanceof Object && "message" in error ? logError(error.message + "") : "",
-                logError("  Your config file:\n"),
-                logError(res),
-                "  \n\n",
-            ].join("\n")
-        );
-    }
 };
 
 export type UseConfigOptions = Partial<Options>;
